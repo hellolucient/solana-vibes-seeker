@@ -53,6 +53,8 @@ export type ChainGateway = {
     err?: unknown;
   } | null>;
   getBlockHeight(): Promise<number>;
+  /** True when the mint account exists. Null when the lookup itself failed. */
+  accountExists?(address: string): Promise<boolean | null>;
 };
 
 export type ServerBinding = {
@@ -72,16 +74,31 @@ function alreadyVibed(username: string, masked: string | undefined): FlowResult 
   };
 }
 
-function replay(existing: VibeRecord, baseUrl: string): FlowResult {
+function recorded(vibe: VibeRecord): boolean {
+  return Boolean(vibe.metadataUri || vibe.imageUri || vibe.claimStatus === "claimed");
+}
+
+export function metadataRecoveryBody(vibe: VibeRecord, message: string): Record<string, unknown> {
   return {
-    status: 409,
+    error: "metadata_upload_failed",
+    message,
+    vibeId: vibe.id,
+    mintAddress: vibe.mintAddress,
+  };
+}
+
+function idempotentSuccess(existing: VibeRecord, baseUrl: string, signature?: string): FlowResult {
+  return {
+    status: 200,
+    vibe: existing,
+    signature,
     body: {
-      error: "replay",
-      message: `This vibe was already submitted for @${existing.targetUsername}.`,
+      success: true,
       vibeId: existing.id,
       vibeUrl: `${baseUrl}/v/${existing.id}`,
       mintAddress: existing.mintAddress,
-      senderWallet: existing.maskedWallet,
+      signature,
+      alreadyRecorded: true,
     },
   };
 }
@@ -199,6 +216,7 @@ export async function prepareVibeRequest(
     store: VibeFlowStore;
     buildTransaction?: typeof buildMintTransaction;
     onUsername?: (username: string) => void;
+    mintLanded?: (mintAddress: string) => Promise<boolean | null>;
   }
 ): Promise<FlowResult> {
   const input = body as { targetUsername?: unknown; senderWallet?: unknown };
@@ -206,29 +224,44 @@ export async function prepareVibeRequest(
     return { status: 400, body: { error: "Missing targetUsername or senderWallet" } };
   }
 
-  const username = input.targetUsername.replace(/^@/, "").trim();
+  const username = input.targetUsername.replace(/^@/, "").trim().toLowerCase();
   if (!username) return { status: 400, body: { error: "Invalid username" } };
   deps.onUsername?.(username);
 
   const senderWallet = input.senderWallet;
+  const nowMs = deps.now?.() ?? Date.now();
   const existing = await deps.store.findBySenderAndUsername(senderWallet, username);
   if (existing) {
-    if (existing.claimStatus === "pending") {
-      if (existing.metadataUri || existing.imageUri || existing.mintAddress) {
-        console.log(`[vibe/prepare] Sender already has a minted vibe to @${username}`);
-        return alreadyVibed(username, existing.maskedWallet);
-      }
-      const createdAt = new Date(existing.createdAt);
-      const ageMinutes = (deps.now?.() ?? Date.now()) - createdAt.getTime();
-      if (ageMinutes > 10 * 60 * 1000) {
-        console.log(`[vibe/prepare] Cleaning up stale incomplete mint to @${username}`);
+    if (recorded(existing)) {
+      const link = `${deps.baseUrl}/v/${existing.id}`;
+      return {
+        status: 409,
+        body: {
+          error: "already_vibed",
+          message: `You have already sent a vibe to @${username}. Claim: ${link}`,
+          senderWallet: existing.maskedWallet,
+          vibeId: existing.id,
+          vibeUrl: link,
+        },
+      };
+    }
+    if (existing.mintAddress) {
+      const landed = (await deps.mintLanded?.(existing.mintAddress)) ?? null;
+      const ageMs = nowMs - new Date(existing.createdAt).getTime();
+      if (landed === false && ageMs > 3 * 60 * 1000) {
+        console.log(`[vibe/prepare] Dropping expired unconfirmed reservation for @${username}`);
         await deps.store.delete(existing.id);
       } else {
-        console.log(`[vibe/prepare] Sender already has pending mint to @${username}`);
+        return alreadyVibed(username, existing.maskedWallet);
+      }
+    } else if (existing.claimStatus === "pending") {
+      const ageMs = nowMs - new Date(existing.createdAt).getTime();
+      if (ageMs > 10 * 60 * 1000) {
+        await deps.store.delete(existing.id);
+      } else {
         return alreadyVibed(username, existing.maskedWallet);
       }
     } else {
-      console.log(`[vibe/prepare] Sender already claimed a vibe to @${username}`);
       return alreadyVibed(username, existing.maskedWallet);
     }
   }
@@ -369,99 +402,143 @@ export async function confirmVibeRequest(
     console.error("[vibe/confirm] Block height lookup failed:", error instanceof Error ? error.message : "unknown");
     return { status: 503, body: { error: "Could not check whether the prepared transaction is still valid" } };
   }
-  if (blockHeight > claims.lastValidBlockHeight) {
+  const expired = blockHeight > claims.lastValidBlockHeight;
+  const prior = await findExisting(deps.store, claims, feePayer);
+  if (expired && (!prior || prior.mintAddress !== claims.mintAddress)) {
     return reject(400, "expired", "This vibe expired before it was signed. Please try again.");
   }
 
-  const duplicate = await duplicateResult(deps.store, claims, feePayer, deps.baseUrl);
-  if (duplicate) return duplicate;
+  const reserved = await reserveVibe(deps.store, claims, feePayer, deps.baseUrl);
+  if ("status" in reserved) return reserved;
+  const { row, created } = reserved;
+  if (recorded(row) && row.mintAddress === claims.mintAddress) {
+    return idempotentSuccess(row, deps.baseUrl, bs58.encode(tx.signatures[0]));
+  }
+
+  const knownSignature = bs58.encode(tx.signatures[0]);
+  if (!created && row.mintAddress === claims.mintAddress) {
+    const priorStatus = await deps.chain.getSignatureStatus(knownSignature);
+    if (
+      priorStatus &&
+      !priorStatus.err &&
+      (priorStatus.confirmationStatus === "confirmed" || priorStatus.confirmationStatus === "finalized")
+    ) {
+      return idempotentSuccess(row, deps.baseUrl, knownSignature);
+    }
+  }
 
   const raw = tx.serialize();
-  let signature: string;
+  let signature = knownSignature;
   try {
     signature = await deps.chain.sendRawTransaction(raw);
   } catch (error) {
-    if (!alreadyOnChain(error)) {
+    if (alreadyOnChain(error)) {
+      console.log("[vibe/confirm] Transaction was already processed; checking status");
+    } else {
       console.error("[vibe/confirm] Failed to send transaction:", error instanceof Error ? error.message : "unknown");
+      const landed = (await deps.chain.accountExists?.(claims.mintAddress)) ?? null;
+      if (landed === false && created) {
+        await deps.store.delete(row.id);
+      }
       return {
         status: 500,
         body: { error: `Failed to send transaction: ${error instanceof Error ? error.message : "Unknown error"}` },
       };
     }
-    signature = bs58.encode(tx.signatures[0]);
-    console.log("[vibe/confirm] Transaction was already processed; checking status");
   }
 
-  const outcome = await waitForConfirmation(deps.chain, signature, deps.poll ?? { maxAttempts: 90, delayMs: 1000 });
+  const outcome = await waitForConfirmation(deps.chain, signature || knownSignature, deps.poll ?? { maxAttempts: 90, delayMs: 1000 });
   if (outcome === "failed") {
+    const landed = (await deps.chain.accountExists?.(claims.mintAddress)) ?? null;
+    if (landed !== true) await deps.store.delete(row.id);
     return { status: 500, body: { error: "Transaction failed on-chain", signature } };
   }
   if (outcome === "timeout") {
-    const solscanBase = deps.isMainnet ? "https://solscan.io/tx" : "https://solscan.io/tx?cluster=devnet";
     return {
-      status: 504,
-      body: {
-        error: `Transaction confirmation timeout. The transaction may still be processing. Check status: ${solscanBase}/${signature}`,
-        signature,
-      },
+      status: 500,
+      vibe: row,
+      signature,
+      body: metadataRecoveryBody(
+        row,
+        "The mint was submitted and may still confirm. Tap Retry. You will not be charged again."
+      ),
     };
   }
 
+  return {
+    status: 200,
+    vibe: row,
+    signature,
+    body: {
+      success: true,
+      vibeId: row.id,
+      vibeUrl: `${deps.baseUrl}/v/${row.id}`,
+      mintAddress: row.mintAddress,
+      signature,
+    },
+  };
+}
+
+async function reserveVibe(
+  store: VibeFlowStore,
+  claims: PrepareClaims,
+  feePayer: string,
+  baseUrl: string
+): Promise<{ row: VibeRecord; created: boolean } | FlowResult> {
+  const existing = await findExisting(store, claims, feePayer);
+  if (existing) {
+    if (existing.mintAddress && existing.mintAddress !== claims.mintAddress) {
+      return alreadyVibed(claims.targetUsername, existing.maskedWallet);
+    }
+    if (recorded(existing) && existing.mintAddress === claims.mintAddress) {
+      return idempotentSuccess(existing, baseUrl);
+    }
+    return { row: existing, created: false };
+  }
+
+  let vibeNumber = claims.vibeNumber;
   try {
-    const vibe = await deps.store.create({
+    vibeNumber = await store.nextVibeNumber();
+  } catch (error) {
+    console.warn("[vibe/confirm] Vibe number allocation failed:", error instanceof Error ? error.message : "unknown");
+  }
+
+  try {
+    const row = await store.create({
       id: claims.vibeId,
       targetUserId: claims.targetUsername,
       targetUsername: claims.targetUsername,
       senderWallet: feePayer,
       maskedWallet: maskWallet(feePayer),
-      vibeNumber: claims.vibeNumber,
+      vibeNumber,
       mintAddress: claims.mintAddress,
     });
-    const vibeUrl = `${deps.baseUrl}/v/${vibe.id}`;
-    return {
-      status: 200,
-      vibe,
-      signature,
-      body: {
-        success: true,
-        vibeId: vibe.id,
-        vibeUrl,
-        mintAddress: vibe.mintAddress,
-        signature,
-      },
-    };
+    return { row, created: true };
   } catch (error) {
     if (!isUniqueViolation(error)) {
       const message = error instanceof Error ? error.message : "Failed to confirm vibe";
       return { status: 500, body: { error: message } };
     }
-    const raced = await duplicateResult(deps.store, claims, feePayer, deps.baseUrl);
-    if (raced) return raced;
-    return { status: 409, body: alreadyVibed(claims.targetUsername, maskWallet(feePayer)).body };
+    const raced = await findExisting(store, claims, feePayer);
+    if (!raced) return alreadyVibed(claims.targetUsername, maskWallet(feePayer));
+    if (raced.mintAddress && raced.mintAddress !== claims.mintAddress) {
+      return alreadyVibed(claims.targetUsername, raced.maskedWallet);
+    }
+    if (recorded(raced) && raced.mintAddress === claims.mintAddress) {
+      return idempotentSuccess(raced, baseUrl);
+    }
+    return { row: raced, created: false };
   }
 }
 
-async function duplicateResult(
+async function findExisting(
   store: VibeFlowStore,
   claims: PrepareClaims,
-  feePayer: string,
-  baseUrl: string
-): Promise<FlowResult | null> {
-  const byMint = await store.findByMint(claims.mintAddress);
-  if (byMint) return replay(byMint, baseUrl);
-
-  const byId = await store.findById(claims.vibeId);
-  if (byId) return replay(byId, baseUrl);
-
-  const bySender = await store.findBySenderAndUsername(feePayer, claims.targetUsername);
-  if (!bySender) return null;
-  if (bySender.mintAddress && bySender.mintAddress === claims.mintAddress) return replay(bySender, baseUrl);
-  if (bySender.claimStatus === "pending" && !bySender.metadataUri && !bySender.imageUri && !bySender.mintAddress) {
-    const ageMs = Date.now() - new Date(bySender.createdAt).getTime();
-    if (ageMs > 10 * 60 * 1000) {
-      await store.delete(bySender.id);
-      return null;
-    }
-  }
-  return alreadyVibed(claims.targetUsername, bySender.maskedWallet);
+  feePayer: string
+): Promise<VibeRecord | null> {
+  return (
+    (await store.findByMint(claims.mintAddress)) ??
+    (await store.findById(claims.vibeId)) ??
+    (await store.findBySenderAndUsername(feePayer, claims.targetUsername))
+  );
 }

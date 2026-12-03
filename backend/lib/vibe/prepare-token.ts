@@ -35,12 +35,10 @@ type WireClaims = {
 
 function tokenKey(): Buffer {
   const dedicated = process.env.VIBE_PREPARE_TOKEN_SECRET;
-  if (dedicated) return createHash("sha256").update(`vibe-prepare-token:${dedicated}`).digest();
-  const authority = process.env.VIBE_AUTHORITY_SECRET;
-  if (authority) {
-    return createHash("sha256").update(`vibe-prepare-token:${authority}`).digest();
+  if (!dedicated || dedicated.length < 16) {
+    throw new Error("VIBE_PREPARE_TOKEN_SECRET is required and must be at least 16 characters");
   }
-  throw new Error("VIBE_PREPARE_TOKEN_SECRET or VIBE_AUTHORITY_SECRET is required");
+  return createHash("sha256").update(`vibe-prepare-token:${dedicated}`).digest();
 }
 
 function b64url(buf: Buffer): string {

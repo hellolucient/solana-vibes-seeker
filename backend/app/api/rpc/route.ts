@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRpcUrl } from "@/lib/solana/config";
 import { isAllowedRpcMethod } from "@/lib/solana/rpc-allowlist";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -15,26 +16,9 @@ const MAX_REQUESTS = 60;
 const MAX_BATCH = 5;
 const MAX_BODY_BYTES = 20_000;
 
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function clientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  return forwarded?.split(",")[0]?.trim() || "unknown";
-}
-
-function withinRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const current = hits.get(ip);
-  if (!current || current.resetAt <= now) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return true;
-  }
-  current.count += 1;
-  return current.count <= MAX_REQUESTS;
-}
-
 export async function POST(req: NextRequest) {
-  if (!withinRateLimit(clientIp(req))) {
+  const allowed = await allowRequest(`rpc:${clientIp(req.headers)}`, MAX_REQUESTS, WINDOW_MS);
+  if (!allowed) {
     return NextResponse.json({ error: "Too many RPC requests" }, { status: 429 });
   }
 

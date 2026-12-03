@@ -9,6 +9,7 @@ import {
   getLeaderboardClaimedRows,
   getLeaderboardMostVibedRows,
 } from "@/lib/storage/supabase";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 function shortenWallet(wallet: string): string {
   if (wallet.length <= 10) return wallet;
@@ -16,6 +17,8 @@ function shortenWallet(wallet: string): string {
 }
 
 export async function GET(req: NextRequest) {
+  const allowed = await allowRequest(`leaderboard:${clientIp(req.headers)}`, 60, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   const view = (req.nextUrl.searchParams.get("view") ?? "week") as
     | "week"
     | "claimed"

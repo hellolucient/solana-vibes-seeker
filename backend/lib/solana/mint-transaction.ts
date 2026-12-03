@@ -138,7 +138,14 @@ export async function buildMintTransaction({
 
   const signedTransaction = await assetSigner.signTransaction(finalUmi);
   const web3Transaction = toWeb3JsTransaction(signedTransaction);
-  const serialized = web3Transaction.serialize();
+  let serialized: Uint8Array;
+  try {
+    serialized = web3Transaction.serialize();
+  } catch (error) {
+    throw new Error(
+      `Mint transaction is over the 1232 byte limit (${error instanceof Error ? error.message : "serialize failed"})`
+    );
+  }
   if (serialized.length > 1232) {
     throw new Error(`Mint transaction is ${serialized.length} bytes, over the 1232 byte limit`);
   }

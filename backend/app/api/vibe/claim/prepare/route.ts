@@ -17,6 +17,8 @@ import { buildClaimTransaction } from "@/lib/solana/claim-transaction";
 import { getClaimFeeLamports } from "@/lib/solana/config";
 import { X_USER_COOKIE } from "@/lib/x-oauth-1";
 import { verifyXAuthToken } from "@/lib/x-auth-token";
+import { previewPrivilegedBlock } from "@/lib/http/preview-guard";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 export async function POST(req: NextRequest) {
   console.log("[vibe/claim/prepare] Request start");
@@ -63,6 +65,11 @@ export async function POST(req: NextRequest) {
       }
     }
   }
+
+  const blocked = previewPrivilegedBlock();
+  if (blocked) return NextResponse.json(blocked.body, { status: blocked.status });
+  const allowed = await allowRequest(`claim-prepare:${clientIp(req.headers)}`, 20, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   if (!xUser) {
     return NextResponse.json(

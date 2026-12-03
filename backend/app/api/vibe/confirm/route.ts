@@ -11,7 +11,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { Connection } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import { vibeStore, getVibeBySenderAndUsername, getVibeByMintAddress, getNextRecipientVibeIndex } from "@/lib/storage/supabase";
 import { maskWallet } from "@/lib/wallet";
 import { generateVibeImageBuffer } from "@/lib/image/generate-vibe-image";
@@ -19,8 +19,10 @@ import { uploadVibeAssets, createVibeMetadata } from "@/lib/storage/upload";
 import { updateVibeMetadata } from "@/lib/solana/mint";
 import { getRpcUrl, isMainnet } from "@/lib/solana/config";
 import { getServerBinding } from "@/lib/solana/binding";
-import { confirmVibeRequest, type VibeFlowStore } from "@/lib/vibe/flows";
+import { confirmVibeRequest, metadataRecoveryBody, type VibeFlowStore } from "@/lib/vibe/flows";
 import type { VibeRecord } from "@/lib/storage/types";
+import { previewPrivilegedBlock } from "@/lib/http/preview-guard";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 export const maxDuration = 90;
 
@@ -46,6 +48,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  const blocked = previewPrivilegedBlock();
+  if (blocked) return NextResponse.json(blocked.body, { status: blocked.status });
+  const allowed = await allowRequest(`confirm:${clientIp(req.headers)}`, 10, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
   const connection = new Connection(getRpcUrl(), "confirmed");
 
@@ -63,10 +70,18 @@ export async function POST(req: NextRequest) {
           return status.value;
         },
         getBlockHeight: () => connection.getBlockHeight("confirmed"),
+        accountExists: async (address) => {
+          try {
+            const info = await connection.getAccountInfo(new PublicKey(address));
+            return info !== null;
+          } catch {
+            return null;
+          }
+        },
       },
     });
 
-    if (result.status !== 200 || !result.vibe || !result.signature) {
+    if (result.status !== 200 || !result.vibe || !result.signature || result.body.alreadyRecorded) {
       return NextResponse.json(result.body, { status: result.status });
     }
 
@@ -87,12 +102,10 @@ export async function POST(req: NextRequest) {
     const vibeId = typeof (body as { vibeId?: unknown })?.vibeId === "string" ? (body as { vibeId: string }).vibeId : undefined;
     if (error instanceof MetadataUploadError) {
       return NextResponse.json(
-        {
-          error: "metadata_upload_failed",
-          message: error.message,
-          vibeId: error.vibeId,
-          mintAddress: error.mintAddress,
-        },
+        metadataRecoveryBody(
+          { id: error.vibeId, mintAddress: error.mintAddress } as VibeRecord,
+          error.message
+        ),
         { status: 500 }
       );
     }

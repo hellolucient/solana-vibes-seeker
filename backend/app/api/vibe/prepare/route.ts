@@ -11,6 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getVibeBySenderAndUsername, vibeStore, recordUsernameCheck, getVibeByMintAddress } from "@/lib/storage/supabase";
 import { prepareVibeRequest, type VibeFlowStore } from "@/lib/vibe/flows";
 import { getServerBinding } from "@/lib/solana/binding";
+import { previewPrivilegedBlock } from "@/lib/http/preview-guard";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 function store(): VibeFlowStore {
   return {
@@ -33,6 +35,11 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+
+  const blocked = previewPrivilegedBlock();
+  if (blocked) return NextResponse.json(blocked.body, { status: blocked.status });
+  const allowed = await allowRequest(`prepare:${clientIp(req.headers)}`, 10, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
 

@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "tsx --test lib/vibe/flows.test.ts"
+    "test": "tsx --test lib/vibe/flows.test.ts lib/solana/claim-verify.test.ts lib/http/rate-limit.test.ts"
   },
   "dependencies": {
     "@irys/sdk": "^0.2.11",
@@ -43,6 +43,8 @@
     "@types/node": "^20.14.10",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "^14.2.35",
     "tsx": "^4.23.15",
     "typescript": "^5.5.3"
   }

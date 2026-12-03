@@ -204,8 +204,9 @@ test("APK contract: prepare does not insert and confirm inserts once", async () 
     chain: gateway,
     poll: { maxAttempts: 1, delayMs: 0 },
   });
-  assert.equal(replay.status, 409);
-  assert.equal(replay.body.error, "replay");
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.vibeId, prepared.body.vibeId);
+  assert.equal(replay.body.alreadyRecorded, true);
   assert.equal(store.rows.length, 1);
   assert.equal(gateway.sends, 1);
 });
@@ -312,7 +313,8 @@ test("duplicate sender and username returns already_vibed", async () => {
   const prepared = await prepare(store, sender.publicKey.toBase58(), "@alice");
   assert.equal(prepared.status, 409);
   assert.equal(prepared.body.error, "already_vibed");
-  assert.equal(prepared.body.message, "You have already sent a vibe to @alice");
+  assert.match(String(prepared.body.message), /You have already sent a vibe to @alice/);
+  assert.match(String(prepared.body.message), /\/v\/existing1/);
   assert.equal(prepared.body.senderWallet, "abc…xyz");
 });
 
@@ -406,4 +408,112 @@ test("anon role cannot insert and the flow reports the RLS error", async () => {
   assert.equal(result.status, 500);
   assert.match(String(result.body.error), /row-level security policy for table "vibes"/);
   assert.equal(store.rows.length, 0);
+  assert.equal(gateway.sends, 0);
 });
+
+test("case variants cannot mint twice", async () => {
+  const sender = Keypair.generate();
+  const store = createStore("service_role");
+  const first = await prepare(store, sender.publicKey.toBase58(), "@Alice");
+  const gateway = chain();
+  const confirmed = await confirmVibeRequest(confirmBody(first, sender), deps(store, gateway));
+  assert.equal(confirmed.status, 200);
+  const second = await prepare(store, sender.publicKey.toBase58(), "ALICE");
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, "already_vibed");
+  assert.equal(gateway.sends, 1);
+});
+
+test("concurrent confirms for the same username submit one mint", async () => {
+  const sender = Keypair.generate();
+  const store = createStore("service_role");
+  const alice = await prepare(store, sender.publicKey.toBase58(), "alice");
+  const upper = await prepare(store, sender.publicKey.toBase58(), "ALICE");
+  assert.equal(alice.status, 200);
+  assert.equal(upper.status, 200);
+  const gateway = chain();
+  const [left, right] = await Promise.all([
+    confirmVibeRequest(confirmBody(alice, sender), deps(store, gateway)),
+    confirmVibeRequest(confirmBody(upper, sender), deps(store, gateway)),
+  ]);
+  const statuses = [left.status, right.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+  assert.equal(gateway.sends, 1);
+  assert.equal(store.rows.length, 1);
+});
+
+test("confirmation timeout keeps the row and a retry does not create a second mint", async () => {
+  const sender = Keypair.generate();
+  const store = createStore("service_role");
+  const prepared = await prepare(store, sender.publicKey.toBase58(), "timeout");
+  const raws: Uint8Array[] = [];
+  const gateway = chain();
+  gateway.getSignatureStatus = async () => null;
+  gateway.sendRawTransaction = async (raw) => {
+    raws.push(raw);
+    gateway.sends += 1;
+    return `sig-${gateway.sends}`;
+  };
+  const first = await confirmVibeRequest(confirmBody(prepared, sender), deps(store, gateway));
+  assert.equal(first.status, 500);
+  assert.equal(first.body.error, "metadata_upload_failed");
+  assert.equal(store.rows.length, 1);
+  const second = await confirmVibeRequest(confirmBody(prepared, sender), deps(store, gateway));
+  assert.equal(second.status, 500);
+  assert.equal(second.body.error, "metadata_upload_failed");
+  assert.equal(store.rows.length, 1);
+  assert.equal(gateway.sends, 2);
+  assert.equal(Buffer.from(raws[0]).toString("base64"), Buffer.from(raws[1]).toString("base64"));
+});
+
+test("a database failure before broadcast does not submit the mint", async () => {
+  const sender = Keypair.generate();
+  const store = createStore("service_role");
+  const prepared = await prepare(store, sender.publicKey.toBase58(), "dbfail");
+  store.create = async () => {
+    throw new Error("database unavailable");
+  };
+  const gateway = chain();
+  const result = await confirmVibeRequest(confirmBody(prepared, sender), deps(store, gateway));
+  assert.equal(result.status, 500);
+  assert.match(String(result.body.error), /database unavailable/);
+  assert.equal(gateway.sends, 0);
+});
+
+test("oversized prepare memo is rejected before it can be returned", async () => {
+  const sender = Keypair.generate();
+  await assert.rejects(
+    () =>
+      buildMintTransaction({
+        senderWallet: sender.publicKey.toBase58(),
+        recipientHandle: "size",
+        metadataUri: "https://solana-vibes-seeker.vercel.app/api/vibe/abcdefgh/metadata",
+        recentBlockhash: {
+          blockhash: Keypair.generate().publicKey.toBase58(),
+          lastValidBlockHeight: BLOCK_HEIGHT,
+        },
+        memo: () => "x".repeat(900),
+      }),
+    /1232 byte limit/
+  );
+});
+
+function confirmBody(prepared: { body: Record<string, unknown> }, sender: Keypair) {
+  return {
+    vibeId: prepared.body.vibeId,
+    signedTransaction: signAsSender(String(prepared.body.transaction), sender),
+    blockhash: prepared.body.blockhash,
+    lastValidBlockHeight: prepared.body.lastValidBlockHeight,
+  };
+}
+
+function deps(store: VibeFlowStore, gateway: ChainGateway) {
+  return {
+    baseUrl: "https://solana-vibes-seeker.vercel.app",
+    binding: BINDING,
+    isMainnet: false,
+    store,
+    chain: gateway,
+    poll: { maxAttempts: 1, delayMs: 0 },
+  };
+}

@@ -4,8 +4,11 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { X_OAUTH_COOKIE } from "@/lib/x-oauth";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 export async function GET(req: NextRequest) {
+  const allowed = await allowRequest(`x-search:${clientIp(req.headers)}`, 20, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   const accessToken = req.cookies.get(X_OAUTH_COOKIE)?.value;
   if (!accessToken) {
     return NextResponse.json({ error: "Not authenticated with X" }, { status: 401 });

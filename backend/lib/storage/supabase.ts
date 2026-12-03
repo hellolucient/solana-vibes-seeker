@@ -348,19 +348,28 @@ export async function recordUsernameCheck(username: string): Promise<void> {
 
 export const vibeStore: IVibeStore = {
   async getNextVibeNumber() {
-    // Get the current count of vibes to determine the next number
-    const { count, error } = await db()
-      .from("vibes")
-      .select("*", { count: "exact", head: true });
-
-    if (error) {
-      console.error("[Supabase] Count error:", error);
-      // Default to 1 if count fails
-      return 1;
+    const allocated = await db().rpc("next_vibe_number");
+    if (allocated.error && allocated.error.code !== "PGRST202") {
+      console.warn("[Supabase] next_vibe_number unavailable:", allocated.error.message);
+    }
+    if (!allocated.error) {
+      const n = Number(allocated.data);
+      if (Number.isInteger(n) && n > 0) return n;
     }
 
-    // Next vibe number is count + 1
-    return (count ?? 0) + 1;
+    const { data, error } = await db()
+      .from("vibes")
+      .select("vibe_number")
+      .order("vibe_number", { ascending: false, nullsFirst: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      console.error("[Supabase] Vibe number lookup failed:", error.message);
+      return 1;
+    }
+    const current = Number((data as { vibe_number?: number } | null)?.vibe_number ?? 0);
+    return (Number.isFinite(current) ? current : 0) + 1;
   },
 
   async create(vibe) {

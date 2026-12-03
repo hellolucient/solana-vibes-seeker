@@ -9,6 +9,11 @@ import { maskWallet } from "@/lib/wallet";
 import { generateVibeImageBuffer } from "@/lib/image/generate-vibe-image";
 import { uploadVibeAssets, createVibeMetadata } from "@/lib/storage/upload";
 import { updateVibeMetadata } from "@/lib/solana/mint";
+import { getRpcUrl } from "@/lib/solana/config";
+import { previewPrivilegedBlock } from "@/lib/http/preview-guard";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { metadataRecoveryBody } from "@/lib/vibe/flows";
 
 export async function POST(req: NextRequest) {
   let body: { vibeId: string };
@@ -17,6 +22,11 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
+
+  const blocked = previewPrivilegedBlock();
+  if (blocked) return NextResponse.json(blocked.body, { status: blocked.status });
+  const allowed = await allowRequest(`metadata:${clientIp(req.headers)}`, 10, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const { vibeId } = body;
   if (!vibeId) {
@@ -33,6 +43,21 @@ export async function POST(req: NextRequest) {
       { error: "Vibe has no mint address; cannot complete metadata" },
       { status: 400 }
     );
+  }
+
+  try {
+    const info = await new Connection(getRpcUrl(), "confirmed").getAccountInfo(new PublicKey(vibe.mintAddress));
+    if (!info) {
+      return NextResponse.json(
+        metadataRecoveryBody(
+          vibe,
+          "The mint is still confirming on Solana. Tap Retry in a moment. You will not be charged again."
+        ),
+        { status: 500 }
+      );
+    }
+  } catch (error) {
+    console.warn("[complete-metadata] Mint lookup failed:", error instanceof Error ? error.message : "unknown");
   }
 
   if (vibe.metadataUri && vibe.imageUri) {
