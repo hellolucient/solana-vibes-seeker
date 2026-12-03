@@ -15,7 +15,6 @@ import {
 } from "@solana/web3.js";
 import "@solana/wallet-adapter-react-ui/styles.css";
 
-const RPC = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.devnet.solana.com";
 const API_BASE = "";
 
 function deserializeTransaction(base64: string): Transaction | VersionedTransaction {
@@ -749,17 +748,29 @@ const wallets = [
   new SolflareWalletAdapter(),
 ];
 
+// Wallet-adapter's FC types disagree with this Next/React pair about ReactNode.
+const SolanaConnectionProvider = ConnectionProvider as unknown as (props: {
+  endpoint: string;
+  children?: React.ReactNode;
+}) => JSX.Element;
+
 export function ClaimPageClient({ vibeId }: { vibeId: string }) {
+  const [rpcEndpoint, setRpcEndpoint] = useState<string | null>(null);
+  useEffect(() => {
+    setRpcEndpoint(`${window.location.origin}/api/rpc`);
+  }, []);
   return (
     <>
       <style>{spinnerStyle}</style>
-      <ConnectionProvider endpoint={RPC}>
-        <WalletProvider wallets={wallets} autoConnect>
-          <WalletModalProvider>
-            <ClaimInner vibeId={vibeId} />
-          </WalletModalProvider>
-        </WalletProvider>
-      </ConnectionProvider>
+      {rpcEndpoint ? (
+        <SolanaConnectionProvider endpoint={rpcEndpoint}>
+          <WalletProvider wallets={wallets} autoConnect>
+            <WalletModalProvider>
+              <ClaimInner vibeId={vibeId} />
+            </WalletModalProvider>
+          </WalletProvider>
+        </SolanaConnectionProvider>
+      ) : null}
     </>
   );
 }

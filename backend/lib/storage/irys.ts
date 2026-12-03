@@ -13,6 +13,7 @@
  */
 
 import Irys from "@irys/sdk";
+import { getRpcUrl, isMainnet as rpcIsMainnet } from "@/lib/solana/config";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const bs58 = require("bs58");
 
@@ -35,9 +36,8 @@ async function getIrys(): Promise<Irys> {
   // Decode base58 secret to Uint8Array
   const secretKey = bs58.decode(walletSecret);
 
-  // Determine network based on RPC
-  const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.devnet.solana.com";
-  const isMainnet = rpcUrl.toLowerCase().includes("mainnet");
+  const rpcUrl = getRpcUrl();
+  const isMainnet = rpcIsMainnet();
 
   // Irys node URLs
   // For devnet: use "devnet" node

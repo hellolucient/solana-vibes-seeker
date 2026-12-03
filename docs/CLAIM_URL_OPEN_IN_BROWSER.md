@@ -68,9 +68,13 @@ https://solana-vibes-seeker.vercel.app/v/{vibeId}
 If you change the app’s signing certificate, add the new SHA-256 fingerprint to `assetlinks.json`:
 
 ```bash
-# Release keystore
+# Release keystore. Passwords come from the environment or android/app/keystore.properties.
+# The keystore itself must stay the same for dApp Store updates; rotating the
+# password does not create a new signing key, but this file no longer stores it.
 keytool -list -v -keystore android/app/solana-vibes-release.keystore \
-  -alias solana-vibes -storepass solanavibes2026 -keypass solanavibes2026 | \
+  -alias solana-vibes \
+  -storepass "$SOLANA_VIBES_RELEASE_STORE_PASSWORD" \
+  -keypass "$SOLANA_VIBES_RELEASE_KEY_PASSWORD" | \
   grep "SHA256:" | sed 's/.*SHA256: //' | tr -d ':'
 ```
 

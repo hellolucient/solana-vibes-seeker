@@ -118,7 +118,7 @@ async function main() {
     const secretKey = bs58.decode(treasurySecret);
     
     // Get RPC URL from env or use default
-    const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.mainnet-beta.solana.com";
+    const rpcUrl = process.env.SOLANA_RPC_URL || process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.mainnet-beta.solana.com";
     
     // Create Umi instance
     const umi = createUmi(rpcUrl);

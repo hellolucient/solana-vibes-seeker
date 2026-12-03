@@ -39,7 +39,7 @@ if (!treasuryAddress) {
 
 async function main() {
   // Get RPC URL from env or use default
-  const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.mainnet-beta.solana.com";
+  const rpcUrl = process.env.SOLANA_RPC_URL || process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.mainnet-beta.solana.com";
   
   console.log("\n=== Treasury Wallet Balance ===\n");
   console.log(`Address: ${treasuryAddress}`);

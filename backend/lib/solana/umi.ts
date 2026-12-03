@@ -13,6 +13,7 @@ import {
   KeypairSigner,
 } from "@metaplex-foundation/umi";
 import bs58 from "bs58";
+import { getRpcUrl } from "./config";
 
 let umiInstance: Umi | null = null;
 let authoritySigner: KeypairSigner | null = null;
@@ -28,7 +29,7 @@ export function getUmi(): { umi: Umi; authority: KeypairSigner } {
     return { umi: umiInstance, authority: authoritySigner };
   }
 
-  const rpcUrl = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.devnet.solana.com";
+  const rpcUrl = getRpcUrl();
   const authoritySecret = process.env.VIBE_AUTHORITY_SECRET;
 
   if (!authoritySecret) {

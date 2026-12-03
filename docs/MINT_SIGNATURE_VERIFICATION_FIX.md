@@ -37,11 +37,11 @@ If signature verification errors reappear with specific RPC providers, the main 
 
 ## Network alignment
 
-Ensure production backend has:
+Ensure production backend has a mainnet RPC in the server-only variable `SOLANA_RPC_URL` (Sensitive when the URL contains an API key). Do not put a keyed provider URL in `NEXT_PUBLIC_SOLANA_RPC`; the claim page calls `/api/rpc` so the key is not shipped to the browser.
 
 ```bash
-NEXT_PUBLIC_SOLANA_RPC=https://api.mainnet-beta.solana.com
-# or a mainnet RPC (Helius, QuickNode, etc.)
+SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
+SOLANA_CLUSTER=mainnet-beta
 ```
 
 The mobile app uses `cluster: 'mainnet-beta'` by default. If the backend is on devnet, mint transactions will fail.

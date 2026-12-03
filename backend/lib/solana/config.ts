@@ -35,17 +35,25 @@ export function getClaimFeeLamports(): bigint {
 }
 
 /**
- * Get the RPC URL.
- * Defaults to devnet for development.
+ * Server RPC URL. Prefer SOLANA_RPC_URL so a provider key is not inlined
+ * into browser bundles via NEXT_PUBLIC_SOLANA_RPC. The public name remains
+ * as a fallback until it is removed from the host.
  */
 export function getRpcUrl(): string {
-  return process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.devnet.solana.com";
+  return (
+    process.env.SOLANA_RPC_URL ||
+    process.env.NEXT_PUBLIC_SOLANA_RPC ||
+    "https://api.devnet.solana.com"
+  );
 }
 
 /**
- * Check if we're on mainnet based on RPC URL.
+ * Mainnet when SOLANA_CLUSTER says so, otherwise when the server RPC URL
+ * contains "mainnet". Do not log the URL; it may contain an API key.
  */
 export function isMainnet(): boolean {
-  const rpc = getRpcUrl().toLowerCase();
-  return rpc.includes("mainnet");
+  const cluster = process.env.SOLANA_CLUSTER?.toLowerCase();
+  if (cluster === "mainnet" || cluster === "mainnet-beta") return true;
+  if (cluster === "devnet" || cluster === "testnet") return false;
+  return getRpcUrl().toLowerCase().includes("mainnet");
 }

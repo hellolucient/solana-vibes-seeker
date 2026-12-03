@@ -106,6 +106,14 @@ android {
             }
         }
     }
+    def keystoreProperties = new Properties()
+    def keystorePropertiesFile = rootProject.file("app/keystore.properties")
+    if (keystorePropertiesFile.exists()) {
+        keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    }
+    def releaseStorePassword = System.getenv("SOLANA_VIBES_RELEASE_STORE_PASSWORD") ?: keystoreProperties.getProperty("SOLANA_VIBES_RELEASE_STORE_PASSWORD")
+    def releaseKeyPassword = System.getenv("SOLANA_VIBES_RELEASE_KEY_PASSWORD") ?: keystoreProperties.getProperty("SOLANA_VIBES_RELEASE_KEY_PASSWORD")
+
     signingConfigs {
         debug {
             storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
@@ -115,9 +123,9 @@ android {
         }
         release {
             storeFile file("solana-vibes-release.keystore")
-            storePassword 'solanavibes2026'
+            storePassword releaseStorePassword
             keyAlias 'solana-vibes'
-            keyPassword 'solanavibes2026'
+            keyPassword releaseKeyPassword
         }
     }
     buildTypes {
