@@ -17,6 +17,7 @@ import {
   getPendingVibesByUsername,
   getClaimedVibesByUsername,
 } from "@/lib/storage/supabase";
+import { isMainnet } from "@/lib/solana/config";
 
 export const dynamic = "force-dynamic";
 
@@ -44,8 +45,7 @@ export async function GET(req: NextRequest) {
   }
 
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
-  const rpc = process.env.NEXT_PUBLIC_SOLANA_RPC ?? "";
-  const cluster = rpc.toLowerCase().includes("mainnet") ? "mainnet" : "devnet";
+  const cluster = isMainnet() ? "mainnet" : "devnet";
 
   // Check for pending (unclaimed) vibes — list all, oldest first
   const pendingList = await getPendingVibesByUsername(username);

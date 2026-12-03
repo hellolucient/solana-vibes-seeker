@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getPendingVibeByUsername, getClaimedVibeByUsername } from "@/lib/storage/supabase";
 import { X_USER_COOKIE } from "@/lib/x-oauth-1";
+import { isMainnet } from "@/lib/solana/config";
 
 function getSolscanTokenUrl(mintAddress: string, cluster?: "mainnet" | "devnet"): string {
   const base = `https://solscan.io/token/${mintAddress}`;
@@ -38,8 +39,7 @@ export async function GET(req: NextRequest) {
   }
 
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
-  const rpc = process.env.NEXT_PUBLIC_SOLANA_RPC ?? "";
-  const cluster = rpc.toLowerCase().includes("mainnet") ? "mainnet" : "devnet";
+  const cluster = isMainnet() ? "mainnet" : "devnet";
 
   const pendingVibe = await getPendingVibeByUsername(username);
   if (pendingVibe) {

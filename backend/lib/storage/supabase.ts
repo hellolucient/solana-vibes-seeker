@@ -3,24 +3,12 @@
  * Production-ready persistent storage.
  */
 
-import { createClient } from "@supabase/supabase-js";
 import type { VibeRecord, IVibeStore } from "./types";
+import { getSupabaseAdmin } from "@/lib/supabase/admin";
 
-// Initialize Supabase client
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  console.warn("[Supabase] Missing SUPABASE_URL or SUPABASE_ANON_KEY");
+function db() {
+  return getSupabaseAdmin();
 }
-
-export const supabase = createClient(supabaseUrl || "", supabaseKey || "", {
-  global: {
-    fetch: (url, options = {}) => {
-      return fetch(url, { ...options, cache: "no-store" as RequestCache });
-    },
-  },
-});
 
 // Database row type (snake_case from Postgres)
 interface VibeRow {
@@ -88,7 +76,7 @@ export async function getVibeBySenderAndUsername(
 ): Promise<VibeRecord | null> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .eq("sender_wallet", senderWallet)
@@ -98,7 +86,23 @@ export async function getVibeBySenderAndUsername(
 
   if (error) {
     console.error("[Supabase] getVibeBySenderAndUsername error:", error);
-    return null;
+    throw new Error(`Failed to look up vibe: ${error.message}`);
+  }
+
+  return data ? rowToRecord(data as VibeRow) : null;
+}
+
+export async function getVibeByMintAddress(mintAddress: string): Promise<VibeRecord | null> {
+  const { data, error } = await db()
+    .from("vibes")
+    .select()
+    .eq("mint_address", mintAddress)
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[Supabase] getVibeByMintAddress error:", error);
+    throw new Error(`Failed to look up vibe: ${error.message}`);
   }
 
   return data ? rowToRecord(data as VibeRow) : null;
@@ -108,7 +112,7 @@ export async function getVibeBySenderAndUsername(
 export async function getVibeByUsername(username: string): Promise<VibeRecord | null> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
   
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .ilike("target_username", normalizedUsername)
@@ -131,7 +135,7 @@ export async function getVibeByUsername(username: string): Promise<VibeRecord | 
 export async function getPendingVibesByUsername(username: string): Promise<VibeRecord[]> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .ilike("target_username", normalizedUsername)
@@ -150,7 +154,7 @@ export async function getPendingVibesByUsername(username: string): Promise<VibeR
 /** Atomically get next vibe index for a recipient (call at confirm time). */
 export async function getNextRecipientVibeIndex(targetUsername: string): Promise<number> {
   const normalized = targetUsername.replace(/^@/, "").trim().toLowerCase();
-  const { data, error } = await supabase.rpc("get_next_recipient_vibe_index", {
+  const { data, error } = await db().rpc("get_next_recipient_vibe_index", {
     p_username: normalized,
   });
 
@@ -170,7 +174,7 @@ export async function getNextRecipientVibeIndex(targetUsername: string): Promise
 export async function getPendingVibeByUsername(username: string): Promise<VibeRecord | null> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .ilike("target_username", normalizedUsername)
@@ -192,7 +196,7 @@ export async function getPendingVibeByUsername(username: string): Promise<VibeRe
 export async function getClaimedVibeByUsername(username: string): Promise<VibeRecord | null> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .ilike("target_username", normalizedUsername)
@@ -214,7 +218,7 @@ export async function getClaimedVibeByUsername(username: string): Promise<VibeRe
 export async function getClaimedVibesByUsername(username: string): Promise<VibeRecord[]> {
   const normalizedUsername = username.replace(/^@/, "").toLowerCase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select()
     .ilike("target_username", normalizedUsername)
@@ -257,7 +261,7 @@ export async function getLeaderboardWeekRows(
   sinceIso: string,
   untilIso?: string
 ): Promise<LeaderboardWeekRow[]> {
-  let query = supabase
+  let query = db()
     .from("vibes")
     .select("sender_wallet, masked_wallet, created_at, claim_status")
     .gte("created_at", sinceIso)
@@ -278,7 +282,7 @@ export async function getLeaderboardWeekRows(
 
 /** Fetch all claimed vibes for leaderboard aggregation (by sender). */
 export async function getLeaderboardClaimedRows(): Promise<LeaderboardClaimedRow[]> {
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select("sender_wallet, masked_wallet, claimed_at")
     .eq("claim_status", "claimed")
@@ -293,7 +297,7 @@ export async function getLeaderboardClaimedRows(): Promise<LeaderboardClaimedRow
 
 /** Fetch all minted vibes for leaderboard aggregation by recipient username. */
 export async function getLeaderboardMostVibedRows(): Promise<LeaderboardMostVibedRow[]> {
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from("vibes")
     .select("target_username, created_at, claim_status")
     .not("mint_address", "is", null)
@@ -314,7 +318,7 @@ export async function recordUsernameCheck(username: string): Promise<void> {
   const normalized = username.replace(/^@/, "").toLowerCase();
   if (!normalized) return;
 
-  const { data: row, error: selectError } = await supabase
+  const { data: row, error: selectError } = await db()
     .from("username_check_counts")
     .select("check_count")
     .eq("username", normalized)
@@ -327,13 +331,13 @@ export async function recordUsernameCheck(username: string): Promise<void> {
 
   const now = new Date().toISOString();
   if (row) {
-    const { error: updateError } = await supabase
+    const { error: updateError } = await db()
       .from("username_check_counts")
       .update({ check_count: (row as { check_count: number }).check_count + 1, updated_at: now })
       .eq("username", normalized);
     if (updateError) console.warn("[Supabase] recordUsernameCheck update failed:", updateError.message);
   } else {
-    const { error: insertError } = await supabase.from("username_check_counts").insert({
+    const { error: insertError } = await db().from("username_check_counts").insert({
       username: normalized,
       check_count: 1,
       updated_at: now,
@@ -344,19 +348,28 @@ export async function recordUsernameCheck(username: string): Promise<void> {
 
 export const vibeStore: IVibeStore = {
   async getNextVibeNumber() {
-    // Get the current count of vibes to determine the next number
-    const { count, error } = await supabase
-      .from("vibes")
-      .select("*", { count: "exact", head: true });
-
-    if (error) {
-      console.error("[Supabase] Count error:", error);
-      // Default to 1 if count fails
-      return 1;
+    const allocated = await db().rpc("next_vibe_number");
+    if (allocated.error && allocated.error.code !== "PGRST202") {
+      console.warn("[Supabase] next_vibe_number unavailable:", allocated.error.message);
+    }
+    if (!allocated.error) {
+      const n = Number(allocated.data);
+      if (Number.isInteger(n) && n > 0) return n;
     }
 
-    // Next vibe number is count + 1
-    return (count ?? 0) + 1;
+    const { data, error } = await db()
+      .from("vibes")
+      .select("vibe_number")
+      .order("vibe_number", { ascending: false, nullsFirst: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      console.error("[Supabase] Vibe number lookup failed:", error.message);
+      return 1;
+    }
+    const current = Number((data as { vibe_number?: number } | null)?.vibe_number ?? 0);
+    return (Number.isFinite(current) ? current : 0) + 1;
   },
 
   async create(vibe) {
@@ -376,7 +389,7 @@ export const vibeStore: IVibeStore = {
       claimed_at: null,
     };
 
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from("vibes")
       .insert(row)
       .select()
@@ -384,14 +397,16 @@ export const vibeStore: IVibeStore = {
 
     if (error) {
       console.error("[Supabase] Create error:", error);
-      throw new Error(`Failed to create vibe: ${error.message}`);
+      const wrapped = new Error(`Failed to create vibe: ${error.message}`) as Error & { code?: string };
+      wrapped.code = error.code;
+      throw wrapped;
     }
 
     return rowToRecord(data as VibeRow);
   },
 
   async getById(id: string) {
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from("vibes")
       .select()
       .eq("id", id)
@@ -412,7 +427,7 @@ export const vibeStore: IVibeStore = {
   async update(id: string, updates: Partial<VibeRecord>) {
     const row = recordToRow(updates);
 
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from("vibes")
       .update(row)
       .eq("id", id)
@@ -431,7 +446,7 @@ export const vibeStore: IVibeStore = {
   },
 
   async delete(id: string) {
-    const { error } = await supabase
+    const { error } = await db()
       .from("vibes")
       .delete()
       .eq("id", id);

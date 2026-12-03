@@ -10,6 +10,10 @@ import { Connection, VersionedTransaction } from "@solana/web3.js";
 import { vibeStore } from "@/lib/storage/supabase";
 import { X_USER_COOKIE } from "@/lib/x-oauth-1";
 import { getRpcUrl } from "@/lib/solana/config";
+import { getVaultAddress } from "@/lib/solana/umi";
+import { assessClaimTransaction } from "@/lib/solana/claim-verify";
+import { previewPrivilegedBlock } from "@/lib/http/preview-guard";
+import { allowRequest, clientIp } from "@/lib/http/rate-limit";
 
 export async function POST(req: NextRequest) {
   console.log("[vibe/claim/confirm] Request start");
@@ -62,6 +66,11 @@ export async function POST(req: NextRequest) {
           ]
         : [];
 
+  const blocked = previewPrivilegedBlock();
+  if (blocked) return NextResponse.json(blocked.body, { status: blocked.status });
+  const allowed = await allowRequest(`claim-confirm:${clientIp(req.headers)}`, 20, 60_000);
+  if (!allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+
   if (!items.length || !claimerWallet) {
     return NextResponse.json(
       { error: "Missing vibeId/signedTransaction or signedTransactions array, or claimerWallet" },
@@ -87,8 +96,28 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const transactionBuffer = Buffer.from(signedTransaction, "base64");
-      const transaction = VersionedTransaction.deserialize(transactionBuffer);
+      if (vibe.claimStatus === "claimed") {
+        if (vibe.claimerWallet === claimerWallet) {
+          results.push({ vibeId, mintAddress: vibe.mintAddress, signature: "already-claimed" });
+          continue;
+        }
+        return NextResponse.json({ error: "One or more vibes have already been claimed" }, { status: 400 });
+      }
+
+      let transaction: VersionedTransaction;
+      try {
+        transaction = VersionedTransaction.deserialize(Buffer.from(signedTransaction, "base64"));
+      } catch {
+        return NextResponse.json({ error: "Invalid claim transaction" }, { status: 400 });
+      }
+      const assessed = assessClaimTransaction(transaction, {
+        mint: vibe.mintAddress,
+        claimer: claimerWallet,
+        authority: getVaultAddress(),
+      });
+      if (!assessed.ok) {
+        return NextResponse.json({ error: assessed.message }, { status: 400 });
+      }
 
       console.log(`[vibe/claim/confirm] Sending transaction to RPC...`);
       const signature = await connection.sendRawTransaction(transaction.serialize(), {
@@ -99,6 +128,7 @@ export async function POST(req: NextRequest) {
 
       const maxRetries = 30;
       const retryDelay = 1000;
+      let confirmed = false;
 
       for (let i = 0; i < maxRetries; i++) {
         const statuses = await connection.getSignatureStatuses([signature]);
@@ -106,7 +136,7 @@ export async function POST(req: NextRequest) {
 
         if (status) {
           if (status.err) {
-            console.error(`[vibe/claim/confirm] Transaction failed:`, status.err);
+            console.error(`[vibe/claim/confirm] Transaction failed`);
             return NextResponse.json(
               { error: "Transaction failed on-chain" },
               { status: 500 }
@@ -114,6 +144,7 @@ export async function POST(req: NextRequest) {
           }
           if (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") {
             console.log(`[vibe/claim/confirm] Transaction confirmed: ${signature}`);
+            confirmed = true;
             break;
           }
         }
@@ -127,6 +158,15 @@ export async function POST(req: NextRequest) {
           );
         }
         await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      }
+
+      if (!confirmed) {
+        return NextResponse.json(
+          {
+            error: "Claim confirmation timed out. The NFT was not marked claimed. Retry the same claim. You will not be charged a second mint.",
+          },
+          { status: 504 }
+        );
       }
 
       await vibeStore.update(vibeId, {
