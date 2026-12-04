@@ -78,12 +78,18 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.solanavibesseeker"
+    // dApp Store requirement: one APK installable via browser (no ABI splits).
+    splits {
+        abi {
+            enable false
+        }
+    }
     defaultConfig {
         applicationId "com.solanavibesseeker"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 3
+        versionName "1.2"
         
         // Only use CMake for New Architecture
         if (rootProject.hasProperty("newArchEnabled") && rootProject.getProperty("newArchEnabled") == "true") {
@@ -106,6 +112,12 @@ android {
             }
         }
     }
+    def keystorePropsFile = file("keystore.properties")
+    def keystoreProps = new Properties()
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.withInputStream { stream -> keystoreProps.load(stream) }
+    }
+
     signingConfigs {
         debug {
             storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
@@ -114,10 +126,12 @@ android {
             keyPassword 'android'
         }
         release {
-            storeFile file("solana-vibes-release.keystore")
-            storePassword 'solanavibes2026'
-            keyAlias 'solana-vibes'
-            keyPassword 'solanavibes2026'
+            if (keystorePropsFile.exists()) {
+                storeFile file(keystoreProps["storeFile"])
+                storePassword System.getenv("RELEASE_STORE_PASSWORD") ?: keystoreProps["storePassword"]
+                keyAlias keystoreProps["keyAlias"]
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD") ?: keystoreProps["keyPassword"]
+            }
         }
     }
     buildTypes {
@@ -125,10 +139,21 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            signingConfig signingConfigs.release
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def releaseRequested = graph.allTasks.any { task ->
+        task.project.path == ":app" && task.name == "assembleRelease"
+    }
+    if (releaseRequested && !file("keystore.properties").exists()) {
+        throw new GradleException("Release build requires android/app/keystore.properties and a dApp Store keystore. See docs/DAPPSTORE_RELEASE_APK.md")
     }
 }
 

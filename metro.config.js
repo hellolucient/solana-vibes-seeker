@@ -6,8 +6,10 @@ const {getDefaultConfig, mergeConfig} = require('@react-native/metro-config');
  *
  * @type {import('metro-config').MetroConfig}
  */
+const defaultConfig = getDefaultConfig(__dirname);
 const config = {
   resolver: {
+    sourceExts: [...defaultConfig.resolver.sourceExts, 'mjs'],
     extraNodeModules: {
       crypto: require.resolve('react-native-get-random-values'),
       buffer: require.resolve('buffer'),
@@ -15,4 +17,4 @@ const config = {
   },
 };
 
-module.exports = mergeConfig(getDefaultConfig(__dirname), config);
+module.exports = mergeConfig(defaultConfig, config);

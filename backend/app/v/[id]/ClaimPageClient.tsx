@@ -14,6 +14,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import "@solana/wallet-adapter-react-ui/styles.css";
+import { vibeAppIntentUrl } from "@/lib/x-auth-redirect.mjs";
 
 const RPC = process.env.NEXT_PUBLIC_SOLANA_RPC || "https://api.devnet.solana.com";
 const API_BASE = "";
@@ -72,6 +73,16 @@ type ClaimState =
   | "error";
 
 /** Mobile Safari (iOS) often fails to connect wallet; Phantom browse works. In Phantom/Solflare in-app browser, modal works. */
+function useDevice(): "android" | "ios" | "other" {
+  const [device, setDevice] = useState<"android" | "ios" | "other">("other");
+  useEffect(() => {
+    const ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) setDevice("android");
+    else if (/iPhone|iPad|iPod/i.test(ua)) setDevice("ios");
+  }, []);
+  return device;
+}
+
 function usePhantomBrowse(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent;
@@ -84,6 +95,7 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
   const { publicKey, connected, connecting, signTransaction, disconnect } = useWallet();
   const { setVisible } = useWalletModal();
   const usePhantomBrowseFlow = usePhantomBrowse();
+  const device = useDevice();
 
   const [vibeDetails, setVibeDetails] = useState<VibeDetails | null>(null);
   const [xUser, setXUser] = useState<{ username: string } | null>(null);
@@ -91,7 +103,6 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
   const [claimState, setClaimState] = useState<ClaimState>("loading");
   const [error, setError] = useState<string | null>(null);
 
-  const deepLink = `solanavibes://claim/${vibeId}`;
   const githubUrl = "https://github.com/hellolucient/solana-vibes-seeker";
   const claimPageUrl =
     typeof window !== "undefined"
@@ -109,9 +120,20 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const t = params.get("x");
+    const authError = params.get("error") === "x_oauth";
     if (t) {
       setXToken(t);
       setXUser({ username: "..." });
+    }
+    if (authError) {
+      const message = params.get("message");
+      setError(
+        message === "denied"
+          ? "X sign-in was cancelled. Connect X to try again. This vibe is unchanged."
+          : "X sign-in didn't finish. Connect X to try again. This vibe is unchanged.",
+      );
+    }
+    if (t || authError) {
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
@@ -181,7 +203,7 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
       return;
     }
     const returnTo = `/v/${vibeId}`;
-    window.location.href = `${API_BASE}/api/auth/x?return_to=${encodeURIComponent(returnTo)}`;
+    window.location.href = `${API_BASE}/api/auth/x?chooser=1&return_to=${encodeURIComponent(returnTo)}`;
   }, [vibeId, hasXAuth, xUser]);
 
   const handleConnectWallet = useCallback(() => {
@@ -348,10 +370,17 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
               </span>
             </p>
 
-            {/* Open in app */}
-            <a href={deepLink} style={styles.openInApp}>
-              → open in app
-            </a>
+            {device === "android" ? (
+              <a href={vibeAppIntentUrl(vibeId)} style={styles.openInApp}>
+                Open in the Vibes app
+              </a>
+            ) : null}
+            {device === "ios" ? (
+              <p style={styles.safariNote}>
+                On iPhone, open this page in Safari. The X app&apos;s browser drops the sign-in.
+                Tap the share icon, choose Safari, then return to this same vibe.
+              </p>
+            ) : null}
             <p style={styles.divider}>
               {usePhantomBrowseFlow && !hasWallet ? "connect wallet to continue" : "or claim in browser"}
             </p>
@@ -535,11 +564,21 @@ const styles: Record<string, React.CSSProperties> = {
   openInApp: {
     display: "block",
     textAlign: "center",
-    padding: "8px 16px",
-    marginBottom: 4,
-    color: "rgba(255,255,255,0.6)",
-    fontSize: 14,
+    padding: "12px 16px",
+    marginBottom: 8,
+    color: "#050505",
+    background: "#ffffff",
+    borderRadius: 999,
+    fontSize: 15,
+    fontWeight: 600,
     textDecoration: "none",
+  },
+  safariNote: {
+    color: "rgba(255,255,255,0.72)",
+    fontSize: 14,
+    lineHeight: 1.45,
+    textAlign: "center",
+    margin: "8px 0 12px",
   },
   divider: {
     color: "rgba(255,255,255,0.25)",

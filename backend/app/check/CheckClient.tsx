@@ -93,7 +93,7 @@ export function CheckClient() {
 
   const returnToCheck =
     typeof window !== "undefined" ? `${window.location.origin}/check` : "/check";
-  const connectXUrl = `${API_BASE}/api/auth/x?return_to=${encodeURIComponent(returnToCheck)}`;
+  const connectXUrl = `${API_BASE}/api/auth/x?chooser=1&return_to=${encodeURIComponent(returnToCheck)}`;
   const logoutUrl = `${API_BASE}/api/auth/x/logout?return_to=${encodeURIComponent(returnToCheck)}`;
 
   return (

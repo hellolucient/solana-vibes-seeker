@@ -7,9 +7,9 @@
 
 import OAuth from "oauth-1.0a";
 import crypto from "crypto";
+import { getAuthorizeUrl as buildAuthorizeUrl } from "./x-auth-redirect.mjs";
 
 const REQUEST_TOKEN_URL = "https://api.twitter.com/oauth/request_token";
-const AUTHORIZE_URL = "https://api.twitter.com/oauth/authorize";
 const ACCESS_TOKEN_URL = "https://api.twitter.com/oauth/access_token";
 
 // Cookie names
@@ -127,10 +127,11 @@ export async function getRequestToken(config: OAuth1Config): Promise<RequestToke
 }
 
 /**
- * Step 2: Get the authorization URL to redirect the user to
+ * Step 2: Page the user opens. twitter.com keeps oauth_token in the query.
+ * api.twitter.com / api.x.com are what the X app replaces with an empty page.
  */
 export function getAuthorizeUrl(oauthToken: string): string {
-  return `${AUTHORIZE_URL}?oauth_token=${oauthToken}`;
+  return buildAuthorizeUrl(oauthToken);
 }
 
 /**

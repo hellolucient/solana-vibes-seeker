@@ -1,10 +1,12 @@
 # Solana Seeker dApp Store – Release APK
 
-Build a **release** APK signed with a **new signing key used only for the dApp Store** (required for submission).
+Build a **release** APK signed with the existing dApp Store key: `android/app/solana-vibes-dappstore-release.keystore`, alias `solana-vibes-dappstore`. Do not create a new key for an update, and do not use `solana-vibes-release.keystore`.
 
 **Important:** The store requires an **APK** file that is “downloadable and successfully installable through a standard Android browser flow.” You must submit the **APK** from `assembleRelease` (path below). **Do not submit an Android App Bundle (.aab)** — AAB cannot be installed from a browser; only APK can.
 
 ## 1. Create a new dApp Store signing key (one-time)
+
+The published app already uses `solana-vibes-dappstore-release.keystore` with alias `solana-vibes-dappstore`. Keep that file locally and do not commit it. Create a keystore only for a brand-new listing:
 
 From the project root, create the keystore in `android/app/`:
 

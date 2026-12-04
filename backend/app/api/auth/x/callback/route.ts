@@ -12,6 +12,16 @@ import {
   X_USER_COOKIE,
 } from "@/lib/x-oauth-1";
 import { createXAuthToken } from "@/lib/x-auth-token";
+import { authErrorReturn, sanitizeReturnTo } from "@/lib/x-auth-redirect.mjs";
+
+function fail(req: NextRequest, returnTo: string, message: string) {
+  const safe = sanitizeReturnTo(returnTo, req.nextUrl.origin);
+  const res = NextResponse.redirect(new URL(authErrorReturn(safe, message), req.url));
+  res.cookies.delete(X_OAUTH1_TOKEN_COOKIE);
+  res.cookies.delete(X_OAUTH1_SECRET_COOKIE);
+  res.cookies.delete(X_OAUTH1_RETURN_COOKIE);
+  return res;
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -19,27 +29,28 @@ export async function GET(req: NextRequest) {
   const oauthVerifier = searchParams.get("oauth_verifier");
   const denied = searchParams.get("denied");
 
-  // User denied authorization
-  if (denied) {
-    console.log("[OAuth1] User denied authorization");
-    return NextResponse.redirect(new URL("/?error=x_oauth&message=denied", req.url));
-  }
-
-  // Get stored tokens from cookies
   const storedToken = req.cookies.get(X_OAUTH1_TOKEN_COOKIE)?.value;
   const storedSecret = req.cookies.get(X_OAUTH1_SECRET_COOKIE)?.value;
-  const returnTo = req.cookies.get(X_OAUTH1_RETURN_COOKIE)?.value || "/";
+  const returnTo = sanitizeReturnTo(
+    req.cookies.get(X_OAUTH1_RETURN_COOKIE)?.value || "/",
+    req.nextUrl.origin,
+  );
 
-  // Validate callback
-  if (!oauthToken || !oauthVerifier || !storedToken || !storedSecret) {
-    console.error("[OAuth1] Invalid callback - missing params or cookies");
-    return NextResponse.redirect(new URL("/?error=x_oauth&message=invalid_callback", req.url));
+  // User denied authorization. The claim page (or app) stays in place for a retry.
+  if (denied) {
+    console.log("[OAuth1] User denied authorization");
+    return fail(req, returnTo, "denied");
   }
 
-  // Verify token matches
+  // Validate callback. A bad or missing token never becomes a session.
+  if (!oauthToken || !oauthVerifier || !storedToken || !storedSecret) {
+    console.error("[OAuth1] Invalid callback - missing params or cookies");
+    return fail(req, returnTo, "invalid_callback");
+  }
+
   if (oauthToken !== storedToken) {
     console.error("[OAuth1] Token mismatch");
-    return NextResponse.redirect(new URL("/?error=x_oauth&message=token_mismatch", req.url));
+    return fail(req, returnTo, "token_mismatch");
   }
 
   try {
@@ -96,8 +107,6 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     console.error("[OAuth1] Access token exchange failed:", error);
     const message = error instanceof Error ? error.message : "exchange_failed";
-    return NextResponse.redirect(
-      new URL(`/?error=x_oauth&message=${encodeURIComponent(message)}`, req.url)
-    );
+    return fail(req, returnTo, message);
   }
 }

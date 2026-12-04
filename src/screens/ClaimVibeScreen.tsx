@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useMobileWallet} from '../hooks/useMobileWallet';
+import {xShareUrl} from '../utils/xShare';
 import {useVibeApi} from '../hooks/useVibeApi';
 import {VibeSpinner} from '../components/VibeSpinner';
 import type {RootStackParamList} from '../navigation/RootNavigator';
@@ -279,23 +280,7 @@ export function ClaimVibeScreen() {
     const vibeUrl = `https://solana-vibes-seeker.vercel.app/v/${vibeId}`;
     const wallet = vibeDetails?.maskedWallet ?? '';
     const tweetBody = `Just claimed my solana_vibes! 🌊✨ Thanks for the vibe${wallet ? `, ${wallet}` : ''}!\n\n${vibeUrl}`;
-
-    const xAppUrl = `twitter://post?message=${encodeURIComponent(tweetBody)}`;
-    try {
-      const canOpenXApp = await Linking.canOpenURL(xAppUrl);
-      if (canOpenXApp) {
-        await Linking.openURL(xAppUrl);
-        return;
-      }
-    } catch {
-      // X app not available, fall back below
-    }
-
-    const text = encodeURIComponent(
-      `Just claimed my solana_vibes! 🌊✨ Thanks for the vibe${wallet ? `, ${wallet}` : ''}!`,
-    );
-    const url = encodeURIComponent(vibeUrl);
-    Linking.openURL(`https://x.com/intent/post?text=${text}&url=${url}`);
+    Linking.openURL(xShareUrl(tweetBody));
   }, [vibeId, vibeDetails?.maskedWallet]);
 
   const isProcessing =

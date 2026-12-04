@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test lib/storage/supabase-key.test.mjs"
+    "test": "node --test lib/storage/supabase-key.test.mjs lib/x-auth-redirect.test.mjs ../src/utils/claimLink.test.mjs"
   },
   "dependencies": {
     "@irys/sdk": "^0.2.11",

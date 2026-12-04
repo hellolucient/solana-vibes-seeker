@@ -24,8 +24,8 @@ import {useMobileWallet} from '../hooks/useMobileWallet';
 import {useVibeApi, type ConfirmVibeError} from '../hooks/useVibeApi';
 import {VibeSpinner} from '../components/VibeSpinner';
 import {XSearchWebView} from '../components/XSearchWebView';
-import {XAuthWebView} from '../components/XAuthWebView';
 import type {RootStackParamList} from '../navigation/RootNavigator';
+import {xShareUrl} from '../utils/xShare';
 
 const X_AUTH_BASE = 'https://solana-vibes-seeker.vercel.app/api/auth/x';
 const X_AUTH_RETURN = 'solanavibes://auth/x';
@@ -35,20 +35,20 @@ const X_USERNAME_STORAGE_KEY = '@solanavibes/x_username';
  *  Uses manual string parsing instead of `new URL()` because Hermes on Android
  *  can throw on custom URL schemes like `solanavibes://`, which caused the
  *  "X sign-in failed" false error. */
-function parseXAuthCallbackUrl(url: string): string | null {
-  if (!url.startsWith('solanavibes://auth/x')) return null;
-  // Find ?username=VALUE or &username=VALUE
+function parseXAuthCallback(url: string): {username: string | null; error: string | null} {
+  if (!url.startsWith('solanavibes://auth/x')) return {username: null, error: null};
   const qIdx = url.indexOf('?');
-  if (qIdx === -1) return null;
+  if (qIdx === -1) return {username: null, error: null};
   const queryString = url.slice(qIdx + 1);
-  const params = queryString.split('&');
-  for (const param of params) {
+  let username: string | null = null;
+  let error: string | null = null;
+  for (const param of queryString.split('&')) {
     const [key, ...rest] = param.split('=');
-    if (key === 'username' && rest.length > 0) {
-      return decodeURIComponent(rest.join('='));
-    }
+    const value = rest.length > 0 ? decodeURIComponent(rest.join('=')) : '';
+    if (key === 'username' && value) username = value;
+    if (key === 'message' && value) error = value;
   }
-  return null;
+  return {username, error};
 }
 
 // The base wave image
@@ -64,7 +64,6 @@ export function MainScreen() {
 
   const [targetUsername, setTargetUsername] = useState('@');
   const [xSearchVisible, setXSearchVisible] = useState(false);
-  const [xConnectVisible, setXConnectVisible] = useState(false);
   const [sendState, setSendState] = useState<SendState>('idle');
   const [vibeResult, setVibeResult] = useState<{
     vibeId: string;
@@ -138,28 +137,36 @@ export function MainScreen() {
       console.log('[X Auth] Deep link received:', url);
       if (!url.startsWith('solanavibes://auth/x')) return;
 
-      const username = parseXAuthCallbackUrl(url);
+      const {username, error} = parseXAuthCallback(url);
       if (username) {
         console.log('[X Auth] Username from callback:', username);
         setAndPersistXUsername(username);
         xAuthInProgressRef.current = false;
-        // Show success banner (also clears any error banner that might have been set)
         setXAuthBanner({type: 'success', message: `Connected as @${username}`});
         closeBrowser();
-      } else {
-        // No username param — but don't show error immediately.
-        // Delay briefly to see if a second event arrives with the username
-        // (Android can fire multiple Linking events for a single redirect).
-        console.warn('[X Auth] Callback without username param — waiting briefly...');
-        closeBrowser();
-        setTimeout(() => {
-          // Only show error if auth is still in progress (i.e. no success callback arrived)
-          if (xAuthInProgressRef.current) {
-            xAuthInProgressRef.current = false;
-            setXAuthBanner({type: 'error', message: 'X sign-in failed. Please try again.'});
-          }
-        }, 1500);
+        return;
       }
+      if (error) {
+        xAuthInProgressRef.current = false;
+        closeBrowser();
+        setXAuthBanner({
+          type: 'error',
+          message:
+            error === 'denied'
+              ? 'X sign-in was cancelled. Tap Connect X to try again.'
+              : 'X sign-in didn\'t finish. Tap Connect X to try again.',
+        });
+        return;
+      }
+      // Android can fire a second event that carries the username.
+      console.warn('[X Auth] Callback without username param — waiting briefly...');
+      closeBrowser();
+      setTimeout(() => {
+        if (xAuthInProgressRef.current) {
+          xAuthInProgressRef.current = false;
+          setXAuthBanner({type: 'error', message: 'X sign-in failed. Tap Connect X to try again.'});
+        }
+      }, 1500);
     };
 
     Linking.getInitialURL().then((url) => {
@@ -170,9 +177,8 @@ export function MainScreen() {
     return () => sub.remove();
   }, [setAndPersistXUsername]);
 
-  /** Toggle X connection: open in-app WebView (same feel as Search on X), or confirm + disconnect if already connected. */
+  /** Open X in the system browser (Chrome Custom Tabs share Chrome's X login). */
   const handleConnectX = useCallback(async () => {
-    // Already connected → confirm disconnect
     if (xUsername) {
       Alert.alert(
         'Disconnect X?',
@@ -187,25 +193,39 @@ export function MainScreen() {
 
     setXAuthBanner(null);
     xAuthInProgressRef.current = true;
-    setXConnectVisible(true);
-  }, [xUsername, setAndPersistXUsername]);
-
-  const handleXConnectSuccess = useCallback(
-    (username: string) => {
-      xAuthInProgressRef.current = false;
-      setXConnectVisible(false);
-      setAndPersistXUsername(username);
-      setXAuthBanner({type: 'success', message: `Connected as @${username}`});
-    },
-    [setAndPersistXUsername],
-  );
-
-  const handleXConnectClose = useCallback(() => {
-    setXConnectVisible(false);
-    if (xAuthInProgressRef.current) {
-      xAuthInProgressRef.current = false;
+    const authUrl = `${X_AUTH_BASE}?chooser=1&return_to=${encodeURIComponent(X_AUTH_RETURN)}`;
+    try {
+      if (await InAppBrowser.isAvailable()) {
+        await InAppBrowser.open(authUrl, {
+          dismissButtonStyle: 'close',
+          showTitle: true,
+          toolbarColor: '#050505',
+          preferredBarTintColor: '#050505',
+          preferredControlTintColor: '#ffffff',
+          enableUrlBarHiding: false,
+          enableDefaultShare: false,
+          forceCloseOnRedirection: false,
+        });
+      } else {
+        await Linking.openURL(authUrl);
+      }
+    } catch {
+      try {
+        await Linking.openURL(authUrl);
+      } catch {
+        xAuthInProgressRef.current = false;
+        setXAuthBanner({type: 'error', message: 'Could not open the browser. Tap Connect X to try again.'});
+        return;
+      }
     }
-  }, []);
+    // The browser closed. A deep link may still be arriving.
+    setTimeout(() => {
+      if (xAuthInProgressRef.current) {
+        xAuthInProgressRef.current = false;
+        setXAuthBanner({type: 'error', message: 'X sign-in was cancelled. Tap Connect X to try again.'});
+      }
+    }, 1500);
+  }, [xUsername, setAndPersistXUsername]);
 
   const isLoading = sendState !== 'idle' && sendState !== 'success';
 
@@ -336,25 +356,7 @@ export function MainScreen() {
     // Strip leading @ from targetUsername to avoid "@@username"
     const cleanUsername = targetUsername.replace(/^@/, '').trim();
     const tweetBody = `I just sent @${cleanUsername} a vibe on Solana! ✨\n\nClaim yours here: ${vibeResult.vibeUrl}`;
-
-    // Try opening the X (Twitter) app directly first
-    const xAppUrl = `twitter://post?message=${encodeURIComponent(tweetBody)}`;
-    try {
-      const canOpenXApp = await Linking.canOpenURL(xAppUrl);
-      if (canOpenXApp) {
-        await Linking.openURL(xAppUrl);
-        return;
-      }
-    } catch {
-      // X app not available, fall back below
-    }
-
-    // Fallback: open web compose page (user must tap "Post" manually)
-    const text = encodeURIComponent(
-      `I just sent @${cleanUsername} a vibe on Solana! ✨\n\nClaim yours here:`,
-    );
-    const url = encodeURIComponent(vibeResult.vibeUrl);
-    Linking.openURL(`https://x.com/intent/post?text=${text}&url=${url}`);
+    Linking.openURL(xShareUrl(tweetBody));
   }, [vibeResult, targetUsername]);
 
   /** Check if the connected X user has any pending or claimed vibes */
@@ -667,13 +669,6 @@ export function MainScreen() {
                 visible={xSearchVisible}
                 onClose={() => setXSearchVisible(false)}
                 onSelectUsername={(username) => setTargetUsername('@' + username)}
-              />
-
-              <XAuthWebView
-                visible={xConnectVisible}
-                onClose={handleXConnectClose}
-                onSuccess={handleXConnectSuccess}
-                returnToDeepLink={X_AUTH_RETURN}
               />
 
               {/* X auth banner (success / error, auto-dismisses) */}
