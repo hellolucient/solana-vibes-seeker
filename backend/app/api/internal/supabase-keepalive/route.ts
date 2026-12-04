@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabase } from "@/lib/storage/supabase";
+import { getReadSupabase } from "@/lib/storage/supabase";
 
 function isAuthorized(req: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET;
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   const startedAt = Date.now();
 
-  const { data, error } = await supabase
+  const { data, error } = await getReadSupabase()
     .from("vibes")
     .select("id")
     .limit(1);
