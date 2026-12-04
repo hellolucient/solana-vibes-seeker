@@ -109,9 +109,20 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const t = params.get("x");
+    const authError = params.get("error") === "x_oauth";
     if (t) {
       setXToken(t);
       setXUser({ username: "..." });
+    }
+    if (authError) {
+      const message = params.get("message");
+      setError(
+        message === "denied"
+          ? "X sign-in was cancelled. Connect X to try again. This vibe is unchanged."
+          : "X sign-in didn't finish. Connect X to try again. This vibe is unchanged.",
+      );
+    }
+    if (t || authError) {
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
@@ -181,7 +192,7 @@ function ClaimInner({ vibeId }: { vibeId: string }) {
       return;
     }
     const returnTo = `/v/${vibeId}`;
-    window.location.href = `${API_BASE}/api/auth/x?return_to=${encodeURIComponent(returnTo)}`;
+    window.location.href = `${API_BASE}/api/auth/x?chooser=1&return_to=${encodeURIComponent(returnTo)}`;
   }, [vibeId, hasXAuth, xUser]);
 
   const handleConnectWallet = useCallback(() => {
