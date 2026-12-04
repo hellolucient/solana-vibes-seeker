@@ -5,6 +5,7 @@ import {
   sanitizeReturnTo,
   authErrorReturn,
   xAppIntentUrl,
+  vibeAppIntentUrl,
   authChooserHtml,
 } from "./x-auth-redirect.mjs";
 
@@ -73,4 +74,18 @@ test("chooser offers the X app and a same-browser continuation", () => {
   const desktop = authChooserHtml({ authorizeUrl: authorize, tryXApp: false });
   assert.equal(desktop.includes("intent://"), false);
   assert.match(desktop, /Continue to X/);
+  assert.equal(desktop.includes("Safari"), false);
+
+  const iphone = authChooserHtml({ authorizeUrl: authorize, tryXApp: false, safariHint: true });
+  assert.match(iphone, /open this page in Safari first/);
+});
+
+test("Android claim button opens the Vibes app on this vibe and falls back to the page", () => {
+  const intent = vibeAppIntentUrl("t36yphcq");
+  assert.match(intent, /^intent:\/\/solana-vibes-seeker\.vercel\.app\/v\/t36yphcq#Intent;/);
+  assert.match(intent, /scheme=https/);
+  assert.match(intent, /package=com\.solanavibesseeker/);
+  const fallback = decodeURIComponent(intent.split("S.browser_fallback_url=")[1].replace(/;end$/, ""));
+  assert.equal(fallback, "https://solana-vibes-seeker.vercel.app/v/t36yphcq");
+  assert.throws(() => vibeAppIntentUrl("../etc"));
 });

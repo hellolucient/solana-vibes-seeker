@@ -1,6 +1,7 @@
-import {LinkingOptions} from '@react-navigation/native';
+import {getStateFromPath, LinkingOptions} from '@react-navigation/native';
 import {Linking} from 'react-native';
 import type {RootStackParamList} from '../navigation/RootNavigator';
+import {normalizeClaimPath} from './claimLink.mjs';
 
 /**
  * Check whether a URL is an X auth callback that should NOT be handled by
@@ -34,6 +35,9 @@ export const linking: LinkingOptions<RootStackParamList> = {
         },
       },
     },
+  },
+  getStateFromPath(path, options) {
+    return getStateFromPath(normalizeClaimPath(path), options);
   },
   async getInitialURL() {
     // Check if app was opened from a deep link

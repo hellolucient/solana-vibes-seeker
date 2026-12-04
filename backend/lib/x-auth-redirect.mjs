@@ -75,6 +75,23 @@ export function authErrorReturn(returnTo, message) {
   return withParams(returnTo || "/", { error: "x_oauth", message: clipped });
 }
 
+const VIBE_HOST = "solana-vibes-seeker.vercel.app";
+const VIBE_PACKAGE = "com.solanavibesseeker";
+
+/**
+ * Android intent that opens the installed Vibes app on this claim.
+ * browser_fallback_url is the same web page when the app is absent.
+ * The published APK already handles https://…/v/{id}.
+ */
+export function vibeAppIntentUrl(vibeId) {
+  if (!/^[A-Za-z0-9_-]+$/.test(vibeId)) {
+    throw new Error("Refusing to build an app intent for this vibe id");
+  }
+  const page = `https://${VIBE_HOST}/v/${vibeId}`;
+  const fallback = encodeURIComponent(page);
+  return `intent://${VIBE_HOST}/v/${vibeId}#Intent;scheme=https;package=${VIBE_PACKAGE};S.browser_fallback_url=${fallback};end`;
+}
+
 /**
  * Android VIEW intent that targets the X app and keeps the query string.
  * browser_fallback_url is the same https authorize URL, opened by the system
@@ -104,7 +121,7 @@ function escapeHtml(value) {
  * Android tries the X app, and always offers the same-tab browser link.
  * That link stays in the browser that set the OAuth cookies.
  */
-export function authChooserHtml({ authorizeUrl, tryXApp }) {
+export function authChooserHtml({ authorizeUrl, tryXApp, safariHint = false }) {
   const browserHref = escapeHtml(authorizeUrl);
   const intentHref = tryXApp ? escapeHtml(xAppIntentUrl(authorizeUrl)) : "";
   const primary = tryXApp
@@ -134,6 +151,7 @@ export function authChooserHtml({ authorizeUrl, tryXApp }) {
 <body>
 <main>
   <h1>Connect X</h1>
+  ${safariHint ? `<p><strong>On iPhone, open this page in Safari first.</strong> The X app's own browser drops the sign-in. Tap the share icon, choose Safari, then connect X again from the same vibe.</p>` : ""}
   <p>X opens with the account already signed in on this phone. Tap Allow and you come straight back to your vibe.</p>
   ${primary}
   ${browser}

@@ -33,12 +33,14 @@ export async function GET(req: NextRequest) {
     }
 
     const authorizeUrl = getAuthorizeUrl(requestToken.oauth_token);
-    const tryXApp = /Android/i.test(req.headers.get("user-agent") || "");
+    const userAgent = req.headers.get("user-agent") || "";
+    const tryXApp = /Android/i.test(userAgent);
+    const safariHint = /iPhone|iPad|iPod/i.test(userAgent);
 
     console.log("[OAuth1] Redirecting to Twitter authorization");
 
     const res = chooser
-      ? new NextResponse(authChooserHtml({ authorizeUrl, tryXApp }), {
+      ? new NextResponse(authChooserHtml({ authorizeUrl, tryXApp, safariHint }), {
           status: 200,
           headers: {
             "Content-Type": "text/html; charset=utf-8",
